@@ -47,6 +47,7 @@ import {
   apiGetMcpCatalog,
   apiSyncGitHubProfile,
   apiSyncGoogleWorkspace,
+  apiSyncNotionWorkspace,
   apiUpdateGoogleConnectorConfig,
 } from './connectorsApi.js';
 
@@ -203,6 +204,8 @@ export function ConnectorsPage({
   const [customMcpToken, setCustomMcpToken] = useState('');
   const [mcpModalSubmitting, setMcpModalSubmitting] = useState(false);
   const [mcpModalError, setMcpModalError] = useState<string | null>(null);
+  const [syncingNotion, setSyncingNotion] = useState(false);
+  const [notionSyncFeedback, setNotionSyncFeedback] = useState<string | null>(null);
 
   // SSE job state (shared by Google Workspace & GitHub syncs)
   const [jobRunning, setJobRunning] = useState(false);
@@ -225,7 +228,7 @@ export function ConnectorsPage({
   const onProcessingChangedRef = useRef(onProcessingChanged);
   onProcessingChangedRef.current = onProcessingChanged;
 
-  const isProcessing = syncingGoogle || syncingGithub || jobRunning;
+  const isProcessing = syncingGoogle || syncingGithub || syncingNotion || jobRunning;
 
   useEffect(() => {
     onProcessingChangedRef.current?.(isProcessing);
@@ -667,12 +670,35 @@ export function ConnectorsPage({
     try {
       const res = await apiDisconnectMcpServer(item.id);
       setMcpItems(res.items);
+      if (item.id === 'notion') {
+        setNotionSyncFeedback(null);
+      }
     } catch (err) {
       setMcpError(
         err instanceof Error ? err.message : `Não foi possível desconectar ${item.name}.`,
       );
     } finally {
       setMcpBusyId(null);
+    }
+  };
+
+  const handleSyncNotion = async () => {
+    setSyncingNotion(true);
+    setMcpError(null);
+    setNotionSyncFeedback(null);
+    try {
+      const res = await apiSyncNotionWorkspace();
+      setNotionSyncFeedback(res.summary);
+      onMemoryUpdatedRef.current?.();
+      if (res.jobId) {
+        connectJobSse(res.jobId, 'Organizando páginas do Notion na memória...');
+      }
+    } catch (err) {
+      setMcpError(
+        err instanceof Error ? err.message : 'Erro ao sincronizar páginas do Notion.',
+      );
+    } finally {
+      setSyncingNotion(false);
     }
   };
 
@@ -1554,20 +1580,39 @@ export function ConnectorsPage({
                         </div>
 
                         {item.connected ? (
-                          <div className="flex shrink-0 flex-col items-end gap-1">
+                          <div className="flex shrink-0 flex-col items-end gap-1.5">
                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                               <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                               Conectado
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleDisconnectMcp(item)}
-                              disabled={busy}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded px-1.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
-                            >
-                              {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-                              <span>Desconectar</span>
-                            </button>
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {item.id === 'notion' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSyncNotion()}
+                                  disabled={busy || syncingNotion || jobRunning}
+                                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 active:translate-y-[0.5px] disabled:opacity-50 sm:min-h-[30px]"
+                                >
+                                  {syncingNotion ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {syncingNotion ? 'Sincronizando...' : 'Sincronizar páginas'}
+                                  </span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDisconnectMcp(item)}
+                                disabled={busy || (item.id === 'notion' && (syncingNotion || jobRunning))}
+                                className="inline-flex min-h-[38px] items-center gap-1 rounded px-2 text-xs font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 sm:min-h-[30px] sm:text-[11px]"
+                              >
+                                {busy && <Loader2 className="h-3 w-3 animate-spin" />}
+                                <span>Desconectar</span>
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button
@@ -1592,6 +1637,12 @@ export function ConnectorsPage({
                               {formatDateTime(item.connectedAt)}
                             </span>
                           )}
+                        </div>
+                      )}
+                      {item.id === 'notion' && item.connected && notionSyncFeedback && (
+                        <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800">
+                          <Check className="h-3 w-3 shrink-0" />
+                          <span>{notionSyncFeedback}</span>
                         </div>
                       )}
                     </div>

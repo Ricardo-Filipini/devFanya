@@ -72,6 +72,7 @@ export interface MobileTopBarProps {
 }
 
 const PROVIDER_SHORT_LABELS: Record<ProviderId, string> = {
+  openrouter: 'OpenRouter',
   gemini: 'Gemini',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
@@ -102,6 +103,23 @@ export function getRouteTitle(route: NavRoute, apps: AppSummary[]): string {
   return found?.name || 'App';
 }
 
+function formatShortModelLabel(rawModel: string, provider: ProviderId): string {
+  const trimmed = rawModel.trim();
+  if (!trimmed) return '';
+
+  let shortModel = trimmed.replace(
+    /^(?:openrouter|google|anthropic|nvidia|z-ai|openai|meta-llama|deepseek|qwen|mistralai)\//i,
+    '',
+  );
+  if (shortModel === trimmed && shortModel.includes('/')) {
+    shortModel = shortModel.slice(shortModel.indexOf('/') + 1);
+  }
+  if (provider === 'gemini') {
+    shortModel = shortModel.replace(/^gemini-(?:\d+(?:\.\d+)?-)?/i, '');
+  }
+  return shortModel;
+}
+
 function formatConfigStatus(config: AppConfigView | null): string {
   if (!config || !config.activeKeyConfigured) {
     return 'Configurar chave';
@@ -110,11 +128,8 @@ function formatConfigStatus(config: AppConfigView | null): string {
   const rawModel = (config.fastModel || config.builderModel || '').trim();
   if (!rawModel) return providerLabel;
 
-  let shortModel = rawModel;
-  if (config.provider === 'gemini') {
-    shortModel = rawModel.replace(/^gemini-(?:\d+(?:\.\d+)?-)?/i, '');
-  }
-  return `${providerLabel} · ${shortModel}`;
+  const shortModel = formatShortModelLabel(rawModel, config.provider);
+  return shortModel ? `${providerLabel} · ${shortModel}` : providerLabel;
 }
 
 export function MobileTopBar({

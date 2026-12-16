@@ -122,3 +122,21 @@ export function apiDisconnectMcpServer(serverId: string): Promise<McpCatalogResp
     body: JSON.stringify({ serverId }),
   });
 }
+
+// ============================================================================
+// Notion Sync (via connected Notion MCP token)
+// ============================================================================
+
+export interface NotionSyncResponse {
+  summary: string;
+  pageCount: number;
+  stats?: OnboardingUploadStats;
+  jobId?: string | null;
+}
+
+export function apiSyncNotionWorkspace(): Promise<NotionSyncResponse> {
+  return apiRequest<NotionSyncResponse>('/api/connectors/notion/sync', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}

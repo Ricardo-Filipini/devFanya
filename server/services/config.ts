@@ -10,12 +10,17 @@ export interface StoredLocalConfig {
   provider: ProviderId;
   fastModel: string;
   builderModel: string;
+  openrouterApiKey: string;
   geminiApiKey: string;
   openaiApiKey: string;
   anthropicApiKey: string;
 }
 
 export const PROVIDER_DEFAULT_MODELS: Record<ProviderId, { fast: string; builder: string }> = {
+  openrouter: {
+    fast: 'openrouter/free',
+    builder: 'openrouter/free',
+  },
   gemini: {
     fast: 'gemini-4-hydrogen',
     builder: 'gemini-4-hydrogen',
@@ -111,6 +116,8 @@ async function readLocalConfigFile(): Promise<Partial<StoredLocalConfig>> {
       provider: providerResult.success ? providerResult.data : undefined,
       fastModel: typeof parsed.fastModel === 'string' ? parsed.fastModel : undefined,
       builderModel: typeof parsed.builderModel === 'string' ? parsed.builderModel : undefined,
+      openrouterApiKey:
+        typeof parsed.openrouterApiKey === 'string' ? parsed.openrouterApiKey : undefined,
       geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : undefined,
       openaiApiKey: typeof parsed.openaiApiKey === 'string' ? parsed.openaiApiKey : undefined,
       anthropicApiKey:
@@ -125,19 +132,34 @@ interface UserSettingsRow {
   provider: string | null;
   fast_model: string | null;
   builder_model: string | null;
+  openrouter_api_key: string | null;
   gemini_api_key: string | null;
   openai_api_key: string | null;
   anthropic_api_key: string | null;
 }
 
-export async function getRuntimeConfig(): Promise<StoredLocalConfig> {
+function resolveDefaultProvider(): ProviderId {
+  const envProvider = ProviderIdSchema.safeParse(process.env.FANYA_PROVIDER);
+  if (envProvider.success) return envProvider.data;
+  if (process.env.OPENROUTER_API_KEY?.trim()) return 'openrouter';
+  return 'gemini';
+}
+
+interface ResolvedConfigState {
+  config: StoredLocalConfig;
+  userKeys: Record<ProviderId, boolean>;
+}
+
+async function resolveConfigState(): Promise<ResolvedConfigState> {
   loadDotEnvFiles();
 
   if (shouldUseCloudStorage()) {
     const ctx = getRequestAuthContext()!;
     const { data, error } = await ctx.supabase
       .from('user_settings')
-      .select('provider, fast_model, builder_model, gemini_api_key, openai_api_key, anthropic_api_key')
+      .select(
+        'provider, fast_model, builder_model, openrouter_api_key, gemini_api_key, openai_api_key, anthropic_api_key',
+      )
       .eq('user_id', ctx.userId)
       .maybeSingle();
 
@@ -147,23 +169,22 @@ export async function getRuntimeConfig(): Promise<StoredLocalConfig> {
 
     const row = (data as UserSettingsRow | null) ?? null;
     const rowProvider = ProviderIdSchema.safeParse(row?.provider);
-    const envProvider = ProviderIdSchema.safeParse(process.env.FANYA_PROVIDER);
-    const provider: ProviderId = rowProvider.success
-      ? rowProvider.data
-      : envProvider.success
-        ? envProvider.data
-        : 'gemini';
+    const provider: ProviderId = rowProvider.success ? rowProvider.data : resolveDefaultProvider();
     const defaults = PROVIDER_DEFAULT_MODELS[provider];
 
+    const userOpenrouterKey = row?.openrouter_api_key?.trim() || '';
+    const userGeminiKey = row?.gemini_api_key?.trim() || '';
+    const userOpenaiKey = row?.openai_api_key?.trim() || '';
+    const userAnthropicKey = row?.anthropic_api_key?.trim() || '';
+
+    const openrouterApiKey = userOpenrouterKey || process.env.OPENROUTER_API_KEY?.trim() || '';
     const geminiApiKey =
-      row?.gemini_api_key?.trim() ||
+      userGeminiKey ||
       process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
       process.env.GEMINI_API_KEY?.trim() ||
       '';
-    const openaiApiKey =
-      row?.openai_api_key?.trim() || process.env.OPENAI_API_KEY?.trim() || '';
-    const anthropicApiKey =
-      row?.anthropic_api_key?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || '';
+    const openaiApiKey = userOpenaiKey || process.env.OPENAI_API_KEY?.trim() || '';
+    const anthropicApiKey = userAnthropicKey || process.env.ANTHROPIC_API_KEY?.trim() || '';
 
     const fastModel =
       row?.fast_model?.trim() || process.env.FANYA_FAST_MODEL?.trim() || defaults.fast;
@@ -171,45 +192,74 @@ export async function getRuntimeConfig(): Promise<StoredLocalConfig> {
       row?.builder_model?.trim() || process.env.FANYA_BUILDER_MODEL?.trim() || defaults.builder;
 
     return {
-      provider,
-      fastModel,
-      builderModel,
-      geminiApiKey,
-      openaiApiKey,
-      anthropicApiKey,
+      config: {
+        provider,
+        fastModel,
+        builderModel,
+        openrouterApiKey,
+        geminiApiKey,
+        openaiApiKey,
+        anthropicApiKey,
+      },
+      userKeys: {
+        openrouter: Boolean(userOpenrouterKey),
+        gemini: Boolean(userGeminiKey),
+        openai: Boolean(userOpenaiKey),
+        anthropic: Boolean(userAnthropicKey),
+      },
     };
   }
 
   const local = await readLocalConfigFile();
-
-  const envProvider = ProviderIdSchema.safeParse(process.env.FANYA_PROVIDER);
-  const provider: ProviderId = local.provider ?? (envProvider.success ? envProvider.data : 'gemini');
+  const provider: ProviderId = local.provider ?? resolveDefaultProvider();
   const defaults = PROVIDER_DEFAULT_MODELS[provider];
 
+  const userOpenrouterKey = local.openrouterApiKey?.trim() || '';
+  const userGeminiKey = local.geminiApiKey?.trim() || '';
+  const userOpenaiKey = local.openaiApiKey?.trim() || '';
+  const userAnthropicKey = local.anthropicApiKey?.trim() || '';
+
+  const openrouterApiKey = userOpenrouterKey || process.env.OPENROUTER_API_KEY?.trim() || '';
   const geminiApiKey =
-    local.geminiApiKey ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-    process.env.GEMINI_API_KEY ||
+    userGeminiKey ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
     '';
-  const openaiApiKey = local.openaiApiKey || process.env.OPENAI_API_KEY || '';
-  const anthropicApiKey = local.anthropicApiKey || process.env.ANTHROPIC_API_KEY || '';
+  const openaiApiKey = userOpenaiKey || process.env.OPENAI_API_KEY?.trim() || '';
+  const anthropicApiKey = userAnthropicKey || process.env.ANTHROPIC_API_KEY?.trim() || '';
 
   const fastModel = local.fastModel?.trim() || process.env.FANYA_FAST_MODEL?.trim() || defaults.fast;
   const builderModel =
     local.builderModel?.trim() || process.env.FANYA_BUILDER_MODEL?.trim() || defaults.builder;
 
   return {
-    provider,
-    fastModel,
-    builderModel,
-    geminiApiKey: geminiApiKey.trim(),
-    openaiApiKey: openaiApiKey.trim(),
-    anthropicApiKey: anthropicApiKey.trim(),
+    config: {
+      provider,
+      fastModel,
+      builderModel,
+      openrouterApiKey,
+      geminiApiKey,
+      openaiApiKey,
+      anthropicApiKey,
+    },
+    userKeys: {
+      openrouter: Boolean(userOpenrouterKey),
+      gemini: Boolean(userGeminiKey),
+      openai: Boolean(userOpenaiKey),
+      anthropic: Boolean(userAnthropicKey),
+    },
   };
+}
+
+export async function getRuntimeConfig(): Promise<StoredLocalConfig> {
+  const { config } = await resolveConfigState();
+  return config;
 }
 
 export function getActiveApiKey(config: StoredLocalConfig): string {
   switch (config.provider) {
+    case 'openrouter':
+      return config.openrouterApiKey;
     case 'gemini':
       return config.geminiApiKey;
     case 'openai':
@@ -219,24 +269,50 @@ export function getActiveApiKey(config: StoredLocalConfig): string {
   }
 }
 
-export function toPublicConfigView(config: StoredLocalConfig): AppConfigView {
+export function toPublicConfigView(
+  config: StoredLocalConfig,
+  usingPlatformKey = false,
+): AppConfigView {
   return {
     provider: config.provider,
     fastModel: config.fastModel,
     builderModel: config.builderModel,
+    hasOpenrouterKey: Boolean(config.openrouterApiKey),
     hasGeminiKey: Boolean(config.geminiApiKey),
     hasOpenaiKey: Boolean(config.openaiApiKey),
     hasAnthropicKey: Boolean(config.anthropicApiKey),
-    maskedGeminiKey: maskApiKey(config.geminiApiKey),
-    maskedOpenaiKey: maskApiKey(config.openaiApiKey),
-    maskedAnthropicKey: maskApiKey(config.anthropicApiKey),
+    maskedOpenrouterKey:
+      usingPlatformKey && config.provider === 'openrouter'
+        ? ''
+        : maskApiKey(config.openrouterApiKey),
+    maskedGeminiKey:
+      usingPlatformKey && config.provider === 'gemini'
+        ? ''
+        : maskApiKey(config.geminiApiKey),
+    maskedOpenaiKey:
+      usingPlatformKey && config.provider === 'openai'
+        ? ''
+        : maskApiKey(config.openaiApiKey),
+    maskedAnthropicKey:
+      usingPlatformKey && config.provider === 'anthropic'
+        ? ''
+        : maskApiKey(config.anthropicApiKey),
     activeKeyConfigured: Boolean(getActiveApiKey(config)),
+    usingPlatformKey,
   };
 }
 
 export async function getPublicConfig(): Promise<AppConfigView> {
-  const runtime = await getRuntimeConfig();
-  return toPublicConfigView(runtime);
+  const { config, userKeys } = await resolveConfigState();
+  const usingPlatformKey = Boolean(getActiveApiKey(config)) && !userKeys[config.provider];
+  const view = toPublicConfigView(config, usingPlatformKey);
+  return {
+    ...view,
+    maskedOpenrouterKey: userKeys.openrouter ? view.maskedOpenrouterKey : '',
+    maskedGeminiKey: userKeys.gemini ? view.maskedGeminiKey : '',
+    maskedOpenaiKey: userKeys.openai ? view.maskedOpenaiKey : '',
+    maskedAnthropicKey: userKeys.anthropic ? view.maskedAnthropicKey : '',
+  };
 }
 
 export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfigView> {
@@ -248,7 +324,9 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
       loadDotEnvFiles();
       const { data: existingData, error: readError } = await ctx.supabase
         .from('user_settings')
-        .select('provider, fast_model, builder_model, gemini_api_key, openai_api_key, anthropic_api_key')
+        .select(
+          'provider, fast_model, builder_model, openrouter_api_key, gemini_api_key, openai_api_key, anthropic_api_key',
+        )
         .eq('user_id', ctx.userId)
         .maybeSingle();
 
@@ -258,12 +336,9 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
 
       const existingRow = (existingData as UserSettingsRow | null) ?? null;
       const existingProviderParsed = ProviderIdSchema.safeParse(existingRow?.provider);
-      const envProvider = ProviderIdSchema.safeParse(process.env.FANYA_PROVIDER);
       const currentProvider: ProviderId = existingProviderParsed.success
         ? existingProviderParsed.data
-        : envProvider.success
-          ? envProvider.data
-          : 'gemini';
+        : resolveDefaultProvider();
 
       const nextProvider = patch.provider ?? currentProvider;
       const providerChanged = nextProvider !== currentProvider;
@@ -280,6 +355,10 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
         (providerChanged ? nextDefaults.builder : existingBuilder || nextDefaults.builder);
 
       // Keep user-supplied keys separate from server central fallback keys
+      const nextOpenrouterKey =
+        patch.openrouterApiKey && patch.openrouterApiKey.trim().length > 0
+          ? patch.openrouterApiKey.trim()
+          : existingRow?.openrouter_api_key?.trim() || null;
       const nextGeminiKey =
         patch.geminiApiKey && patch.geminiApiKey.trim().length > 0
           ? patch.geminiApiKey.trim()
@@ -299,6 +378,7 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
           provider: nextProvider,
           fast_model: nextFastModel,
           builder_model: nextBuilderModel,
+          openrouter_api_key: nextOpenrouterKey,
           gemini_api_key: nextGeminiKey,
           openai_api_key: nextOpenaiKey,
           anthropic_api_key: nextAnthropicKey,
@@ -316,7 +396,7 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
   }
 
   return withWriteLock('config', async () => {
-    const current = await getRuntimeConfig();
+    const [current, local] = await Promise.all([getRuntimeConfig(), readLocalConfigFile()]);
     const nextProvider = patch.provider ?? current.provider;
     const providerChanged = nextProvider !== current.provider;
     const nextDefaults = PROVIDER_DEFAULT_MODELS[nextProvider];
@@ -328,21 +408,25 @@ export async function updateConfig(rawUpdate: AppConfigUpdate): Promise<AppConfi
       builderModel:
         patch.builderModel?.trim() ||
         (providerChanged ? nextDefaults.builder : current.builderModel),
+      openrouterApiKey:
+        patch.openrouterApiKey && patch.openrouterApiKey.trim().length > 0
+          ? patch.openrouterApiKey.trim()
+          : local.openrouterApiKey?.trim() || '',
       geminiApiKey:
         patch.geminiApiKey && patch.geminiApiKey.trim().length > 0
           ? patch.geminiApiKey.trim()
-          : current.geminiApiKey,
+          : local.geminiApiKey?.trim() || '',
       openaiApiKey:
         patch.openaiApiKey && patch.openaiApiKey.trim().length > 0
           ? patch.openaiApiKey.trim()
-          : current.openaiApiKey,
+          : local.openaiApiKey?.trim() || '',
       anthropicApiKey:
         patch.anthropicApiKey && patch.anthropicApiKey.trim().length > 0
           ? patch.anthropicApiKey.trim()
-          : current.anthropicApiKey,
+          : local.anthropicApiKey?.trim() || '',
     };
 
     await atomicWriteFile(LOCAL_CONFIG_PATH, JSON.stringify(next, null, 2) + '\n');
-    return toPublicConfigView(next);
+    return getPublicConfig();
   });
 }

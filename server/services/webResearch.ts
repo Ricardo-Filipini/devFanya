@@ -34,7 +34,7 @@ import {
 } from './fsUtils.js';
 import { harnessStorage } from './harnessStorage.js';
 import { DEFAULT_INTERVIEW_QUESTIONS, refreshContextualInterviewQuestions } from './interviewQuestions.js';
-import { modelFactory } from './modelFactory.js';
+import { createOpenRouterProvider, modelFactory } from './modelFactory.js';
 import { sanitizePii } from './piiSanitizer.js';
 import { getRequestAuthContext, shouldUseCloudStorage } from './supabaseContext.js';
 import { readPersonalStagingSlot, writePersonalStagingSlot } from './supabaseHarnessStorage.js';
@@ -643,6 +643,66 @@ function isUnsupportedSearchToolError(err: unknown): boolean {
   );
 }
 
+function extractOpenRouterCitationSources(
+  text: string,
+  providerMetadata: Record<string, unknown> | undefined,
+  baseSources: ResearchSourceLink[],
+): ResearchSourceLink[] {
+  const byKey = new Map<string, ResearchSourceLink>();
+  for (const src of baseSources) {
+    addSourceIfValid(byKey, src.url, src.title);
+  }
+
+  // Extract markdown links first so titles are preserved when available
+  const mdLinkRe = /\[([^\]]{1,140})\]\((https?:\/\/[^\s<>()]+)\)/g;
+  for (const match of text.matchAll(mdLinkRe)) {
+    const title = match[1]?.trim();
+    const url = match[2]?.trim();
+    if (url) {
+      addSourceIfValid(byKey, url, title);
+    }
+  }
+
+  // Extract any bare https:// URLs in the response text
+  const bareUrlRe = /https?:\/\/[^\s<>()\]"']+/g;
+  for (const match of text.matchAll(bareUrlRe)) {
+    const cleanedUrl = match[0].replace(/[.,;:!?]+$/, '');
+    addSourceIfValid(byKey, cleanedUrl);
+  }
+
+  // Walk providerMetadata safely for any nested citation/annotation URLs
+  const visited = new Set<unknown>();
+  const walkMetadata = (node: unknown, depth: number) => {
+    if (!node || depth > 5 || visited.has(node)) return;
+    if (typeof node === 'string') {
+      if (node.startsWith('https://') || node.startsWith('http://')) {
+        addSourceIfValid(byKey, node);
+      }
+      return;
+    }
+    if (typeof node !== 'object') return;
+    visited.add(node);
+
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        walkMetadata(item, depth + 1);
+      }
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    if (typeof rec.url === 'string') {
+      addSourceIfValid(byKey, rec.url, rec.title);
+    }
+    for (const value of Object.values(rec)) {
+      walkMetadata(value, depth + 1);
+    }
+  };
+  walkMetadata(providerMetadata, 0);
+
+  return [...byKey.values()];
+}
+
 async function executeSingleWebSearch(planned: PlannedQuery): Promise<RawWebSearchResult> {
   const config = await getRuntimeConfig();
   const apiKey = getActiveApiKey(config);
@@ -664,6 +724,42 @@ async function executeSingleWebSearch(planned: PlannedQuery): Promise<RawWebSear
   ].join('\n');
 
   const userPrompt = `Pesquise na web sobre: "${planned.query}"\nContexto da busca (categoria: ${planned.category}): ${planned.rationale}\nTraga fatos públicos objetivos, organizações, cargos, projetos, links oficiais e possíveis ambiguidades/homônimos encontrados.`;
+
+  if (config.provider === 'openrouter') {
+    const openrouter = createOpenRouterProvider(apiKey);
+    const onlineModelId = config.fastModel.endsWith(':online')
+      ? config.fastModel
+      : `${config.fastModel}:online`;
+
+    const result = await callWithBackoff(
+      () =>
+        generateText({
+          model: openrouter.chat(onlineModelId),
+          system: systemPrompt,
+          prompt: userPrompt,
+          temperature: 0.2,
+        }),
+      { maxAttempts: 2, timeoutMs: 65_000 },
+    );
+
+    const sdkSources = extractSourcesFromResult({
+      sources: result.sources as Array<{ sourceType?: string; url?: string; title?: string }>,
+      providerMetadata: result.providerMetadata as Record<string, unknown> | undefined,
+      toolResults: result.toolResults as Array<{ output?: unknown }> | undefined,
+    });
+    const sources = extractOpenRouterCitationSources(
+      result.text,
+      result.providerMetadata as Record<string, unknown> | undefined,
+      sdkSources,
+    );
+
+    return {
+      query: planned.query,
+      category: planned.category,
+      text: result.text.trim(),
+      sources,
+    };
+  }
 
   if (config.provider === 'gemini') {
     const google = createGoogleGenerativeAI({ apiKey });

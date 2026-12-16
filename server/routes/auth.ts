@@ -9,6 +9,7 @@ function hasCentralAiKeyConfigured(): boolean {
   loadDotEnvFiles();
   return Boolean(
     (
+      process.env.OPENROUTER_API_KEY ||
       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
       process.env.GEMINI_API_KEY ||
       process.env.OPENAI_API_KEY ||

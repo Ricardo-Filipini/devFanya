@@ -5,6 +5,7 @@ import type {
   OkfConcept,
   OkfConceptUpsertInput,
   OkfFolder,
+  OpenRouterModelsResponse,
   PersonalHarnessSnapshot,
   PersonalSkill,
   PersonalSkillUpsertInput,
@@ -130,6 +131,18 @@ export async function apiTestConfig(): Promise<ConfigTestResult> {
   });
   const data = (await res.json()) as ConfigTestResult;
   return data;
+}
+
+export function apiSearchOpenRouterModels(
+  query = '',
+  tier: 'all' | 'free' | 'paid' = 'all',
+): Promise<OpenRouterModelsResponse> {
+  const params = new URLSearchParams();
+  params.set('q', query.trim());
+  params.set('tier', tier);
+  return apiRequest<OpenRouterModelsResponse>(
+    `/api/config/openrouter/models?${params.toString()}`,
+  );
 }
 
 export function apiGetPersonalHarness(): Promise<PersonalHarnessSnapshot> {

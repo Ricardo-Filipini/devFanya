@@ -4,20 +4,23 @@ import { z } from 'zod';
 // Provider & Configuration
 // ============================================================================
 
-export const ProviderIdSchema = z.enum(['gemini', 'openai', 'anthropic']);
+export const ProviderIdSchema = z.enum(['openrouter', 'gemini', 'openai', 'anthropic']);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export const AppConfigViewSchema = z.object({
   provider: ProviderIdSchema,
   fastModel: z.string(),
   builderModel: z.string(),
+  hasOpenrouterKey: z.boolean(),
   hasGeminiKey: z.boolean(),
   hasOpenaiKey: z.boolean(),
   hasAnthropicKey: z.boolean(),
+  maskedOpenrouterKey: z.string(),
   maskedGeminiKey: z.string(),
   maskedOpenaiKey: z.string(),
   maskedAnthropicKey: z.string(),
   activeKeyConfigured: z.boolean(),
+  usingPlatformKey: z.boolean(),
 });
 export type AppConfigView = z.infer<typeof AppConfigViewSchema>;
 
@@ -25,11 +28,30 @@ export const AppConfigUpdateSchema = z.object({
   provider: ProviderIdSchema.optional(),
   fastModel: z.string().min(1).optional(),
   builderModel: z.string().min(1).optional(),
+  openrouterApiKey: z.string().optional(),
   geminiApiKey: z.string().optional(),
   openaiApiKey: z.string().optional(),
   anthropicApiKey: z.string().optional(),
 });
 export type AppConfigUpdate = z.infer<typeof AppConfigUpdateSchema>;
+
+export const OpenRouterModelInfoSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  tier: z.enum(['free', 'paid']),
+  tagline: z.string(),
+  contextLength: z.number(),
+  pricingLabel: z.string(),
+  supportsStructuredOutputs: z.boolean(),
+});
+export type OpenRouterModelInfo = z.infer<typeof OpenRouterModelInfoSchema>;
+
+export const OpenRouterModelsResponseSchema = z.object({
+  curatedFree: z.array(OpenRouterModelInfoSchema),
+  curatedPaid: z.array(OpenRouterModelInfoSchema),
+  results: z.array(OpenRouterModelInfoSchema),
+});
+export type OpenRouterModelsResponse = z.infer<typeof OpenRouterModelsResponseSchema>;
 
 export const ConfigTestResultSchema = z.object({
   ok: z.boolean(),

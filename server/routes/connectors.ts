@@ -27,6 +27,7 @@ import {
   listMcpCatalog,
   McpCatalogError,
 } from '../services/mcpCatalog.js';
+import { NotionConnectorError, syncNotionWorkspace } from '../services/notionConnector.js';
 
 export const connectorRoutes = new Hono();
 
@@ -284,6 +285,51 @@ connectorRoutes.post('/mcp/disconnect', async (c) => {
   } catch (err) {
     if (err instanceof McpCatalogError) {
       return c.json({ error: err.message }, err.statusCode as 400 | 404);
+    }
+    throw err;
+  }
+});
+
+// ============================================================================
+// Notion Sync Route
+// ============================================================================
+
+const NotionSyncRequestSchema = z.object({
+  token: z.string().optional(),
+});
+
+// POST /api/connectors/notion/sync
+connectorRoutes.post('/notion/sync', async (c) => {
+  const rawText = await c.req.text().catch(() => '');
+  let body: unknown = {};
+  if (rawText.trim().length > 0) {
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'Corpo JSON inválido para sincronização do Notion.' }, 400);
+    }
+  }
+
+  const parsed = NotionSyncRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Parâmetros inválidos para sincronização do Notion.',
+        details: parsed.error.flatten(),
+      },
+      400,
+    );
+  }
+
+  try {
+    const result = await syncNotionWorkspace(parsed.data.token);
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof NotionConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 429 | 502 | 504,
+      );
     }
     throw err;
   }
