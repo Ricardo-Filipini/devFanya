@@ -1,0 +1,7 @@
+node_modules/
+dist/
+workspace/
+.env
+.env.local
+.fanya.local.json
+.fanya.*.local.json

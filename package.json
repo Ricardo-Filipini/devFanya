@@ -1,0 +1,46 @@
+{
+  "name": "fanya-local-rad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server/index.ts",
+    "dev:watch": "tsx watch --ignore workspace/** --ignore .fanya.local.json* --ignore **/*.tmp server/index.ts",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx server/index.ts --prod",
+    "build:vendor": "tsx server/scripts/buildSandboxVendor.ts",
+    "verify": "tsx server/scripts/verifyE2E.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "latest",
+    "@ai-sdk/google": "latest",
+    "@ai-sdk/openai": "latest",
+    "@hono/node-server": "latest",
+    "@supabase/supabase-js": "2.120.0",
+    "ai": "latest",
+    "diff": "latest",
+    "esbuild": "latest",
+    "fflate": "latest",
+    "hono": "latest",
+    "htm": "latest",
+    "lucide-react": "latest",
+    "preact": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "unpdf": "latest",
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "latest",
+    "@types/diff": "latest",
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "latest",
+    "tailwindcss": "latest",
+    "tsx": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  }
+}
