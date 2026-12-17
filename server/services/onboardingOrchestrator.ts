@@ -536,6 +536,7 @@ async function runCuradorAgent(
           'Você é o subagente "Curador Público & Ideias de Apps" do FANYA.',
           'Com base na memória privada, arquivos e entrevista do usuário, gere duas entregas em PT-BR:',
           '1. `publicCandidates` (3 a 5 itens): trechos reaproveitáveis que podem ir para o Escopo Público (ex.: forma de trabalhar, metodologia, estilo de comunicação, cadência produtiva, especialidade profissional).',
+          '   - REGRA CRÍTICA DE PRIVACIDADE FINANCEIRA: saldos bancários, posições da B3/corretoras, tickers ou quantidades de ativos da carteira, valores de patrimônio, contas/cartões, extratos OFX, conexões Open Finance (Pluggy) e transações financeiras são ESTRITAMENTE PRIVADOS e NUNCA devem ser sugeridos em `publicCandidates` (nem mesmo de forma resumida). Sugira apenas habilidades profissionais gerais e práticas de trabalho não financeiras.',
           '   - `sourcePath`: caminho de origem (ex.: "personal/private/okf/perfil/estilo-de-comunicacao.md" ou "personal/private/okf/rotinas/fechamento-semanal.md").',
           '   - `originalSnippet`: trecho fiel contendo o contexto original privado (pode incluir nomes, valores, e-mails ou telefones se existirem na fonte, para o usuário comparar no diff).',
           '   - `sanitizedText`: versão limpa, generalizada e segura para compartilhar publicamente, SEM telefones, SEM e-mails, SEM CPF/CNPJ, SEM valores financeiros específicos, SEM endereços, SEM links privados e SEM nomes reais de clientes.',

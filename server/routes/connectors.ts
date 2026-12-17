@@ -5,6 +5,8 @@ import {
   GoogleConnectorConfigUpdateSchema,
   GoogleSyncRequestSchema,
   McpConnectRequestSchema,
+  PluggyConfigUpdateSchema,
+  PluggyItemAttachSchema,
 } from '../../shared/contracts.js';
 import {
   buildGoogleAuthUrl,
@@ -28,6 +30,16 @@ import {
   McpCatalogError,
 } from '../services/mcpCatalog.js';
 import { NotionConnectorError, syncNotionWorkspace } from '../services/notionConnector.js';
+import { LinearConnectorError, syncLinearWorkspace } from '../services/linearConnector.js';
+import {
+  attachPluggyItem,
+  createPluggyConnectToken,
+  disconnectPluggy,
+  getPluggyStatus,
+  PluggyConnectorError,
+  syncPluggyFinance,
+  updatePluggyConfig,
+} from '../services/pluggyConnector.js';
 
 export const connectorRoutes = new Hono();
 
@@ -329,6 +341,200 @@ connectorRoutes.post('/notion/sync', async (c) => {
       return c.json(
         { error: err.message },
         err.statusCode as 400 | 401 | 403 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// ============================================================================
+// Linear Sync Route
+// ============================================================================
+
+const LinearSyncRequestSchema = z.object({
+  token: z.string().optional(),
+});
+
+// POST /api/connectors/linear/sync
+connectorRoutes.post('/linear/sync', async (c) => {
+  const rawText = await c.req.text().catch(() => '');
+  let body: unknown = {};
+  if (rawText.trim().length > 0) {
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'Corpo JSON inválido para sincronização do Linear.' }, 400);
+    }
+  }
+
+  const parsed = LinearSyncRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Parâmetros inválidos para sincronização do Linear.',
+        details: parsed.error.flatten(),
+      },
+      400,
+    );
+  }
+
+  try {
+    const result = await syncLinearWorkspace(parsed.data.token);
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof LinearConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// ============================================================================
+// Open Finance Brasil & Investimentos (Pluggy) Routes
+// ============================================================================
+
+const PluggyDisconnectRequestSchema = z.object({
+  itemId: z.string().optional(),
+});
+
+// GET /api/connectors/pluggy/status
+connectorRoutes.get('/pluggy/status', async (c) => {
+  try {
+    const status = await getPluggyStatus();
+    return c.json(status);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// PUT /api/connectors/pluggy/config
+connectorRoutes.put('/pluggy/config', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = PluggyConfigUpdateSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Configuração Pluggy inválida. Informe um Client ID válido.',
+        details: parsed.error.flatten(),
+      },
+      400,
+    );
+  }
+
+  try {
+    const status = await updatePluggyConfig(parsed.data);
+    return c.json(status);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// POST /api/connectors/pluggy/connect-token
+connectorRoutes.post('/pluggy/connect-token', async (c) => {
+  try {
+    const tokenPayload = await createPluggyConnectToken();
+    return c.json(tokenPayload);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// POST /api/connectors/pluggy/items
+connectorRoutes.post('/pluggy/items', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = PluggyItemAttachSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Informe um itemId válido retornado pelo Pluggy Connect.',
+        details: parsed.error.flatten(),
+      },
+      400,
+    );
+  }
+
+  try {
+    const result = await attachPluggyItem(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// POST /api/connectors/pluggy/sync
+connectorRoutes.post('/pluggy/sync', async (c) => {
+  try {
+    const result = await syncPluggyFinance();
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
+      );
+    }
+    throw err;
+  }
+});
+
+// POST /api/connectors/pluggy/disconnect
+connectorRoutes.post('/pluggy/disconnect', async (c) => {
+  const rawText = await c.req.text().catch(() => '');
+  let body: unknown = {};
+  if (rawText.trim().length > 0) {
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'Corpo JSON inválido para desconexão Pluggy.' }, 400);
+    }
+  }
+
+  const parsed = PluggyDisconnectRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Parâmetros inválidos para desconexão Pluggy.',
+        details: parsed.error.flatten(),
+      },
+      400,
+    );
+  }
+
+  try {
+    const status = await disconnectPluggy(parsed.data.itemId);
+    return c.json(status);
+  } catch (err) {
+    if (err instanceof PluggyConnectorError) {
+      return c.json(
+        { error: err.message },
+        err.statusCode as 400 | 401 | 403 | 404 | 429 | 502 | 504,
       );
     }
     throw err;

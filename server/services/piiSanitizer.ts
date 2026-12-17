@@ -65,6 +65,22 @@ const PII_RULES: readonly PiiRule[] = [
     ],
   },
   {
+    type: 'bank_account',
+    singularLabel: 'conta bancária removida',
+    pluralLabel: 'contas bancárias removidas',
+    placeholder: '[conta bancária removida]',
+    patterns: [
+      /ag[êe]ncia[:\s]*[\d.-]+\s*(?:[,;/]|\s+)*conta(?:\s+corrente|\s+poupan[çc]a)?[:\s]*[\d.-]+/gi,
+    ],
+  },
+  {
+    type: 'card_number',
+    singularLabel: 'número de cartão removido',
+    pluralLabel: 'números de cartão removidos',
+    placeholder: '[cartão removido]',
+    patterns: [/\b(?:\d{4}[-\s]?){3}\d{4}\b/g],
+  },
+  {
     type: 'phone',
     singularLabel: 'telefone removido',
     pluralLabel: 'telefones removidos',

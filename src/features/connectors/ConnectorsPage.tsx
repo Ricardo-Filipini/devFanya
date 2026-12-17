@@ -11,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Landmark,
   Layers,
   LayoutTemplate,
   Loader2,
@@ -29,6 +30,7 @@ import type {
   GoogleServiceId,
   McpCatalogItem,
   OnboardingJobEvent,
+  PluggyConnectorStatus,
 } from '../../../shared/contracts.js';
 import {
   AGENT_LABELS,
@@ -37,18 +39,25 @@ import {
   type OnboardingAgentId,
 } from '../onboarding/onboardingApi.js';
 import {
+  apiAttachPluggyItem,
   apiConnectMcpServer,
   apiCreateGoogleAuthUrl,
+  apiCreatePluggyConnectToken,
   apiDisconnectGitHubConnector,
   apiDisconnectGoogleConnector,
   apiDisconnectMcpServer,
+  apiDisconnectPluggy,
   apiGetGitHubConnectorStatus,
   apiGetGoogleConnectorStatus,
   apiGetMcpCatalog,
+  apiGetPluggyStatus,
   apiSyncGitHubProfile,
   apiSyncGoogleWorkspace,
+  apiSyncLinearWorkspace,
   apiSyncNotionWorkspace,
+  apiSyncPluggyFinance,
   apiUpdateGoogleConnectorConfig,
+  apiUpdatePluggyConfig,
 } from './connectorsApi.js';
 
 export interface ConnectorsPageProps {
@@ -192,6 +201,25 @@ export function ConnectorsPage({
   const [githubError, setGithubError] = useState<string | null>(null);
   const [lastGithubFeedback, setLastGithubFeedback] = useState<string | null>(null);
 
+  // Open Finance & B3 (Pluggy) state
+  const [pluggyStatus, setPluggyStatus] = useState<PluggyConnectorStatus | null>(null);
+  const [pluggyDetailsOpen, setPluggyDetailsOpen] = useState(false);
+  const [hasInitializedPluggyDetails, setHasInitializedPluggyDetails] = useState(false);
+  const [pluggyClientIdInput, setPluggyClientIdInput] = useState('');
+  const [pluggyClientSecretInput, setPluggyClientSecretInput] = useState('');
+  const [showPluggySecret, setShowPluggySecret] = useState(false);
+  const [savingPluggyConfig, setSavingPluggyConfig] = useState(false);
+  const [pluggyConfigFeedback, setPluggyConfigFeedback] = useState<string | null>(null);
+  const [connectingPluggy, setConnectingPluggy] = useState(false);
+  const [attachingPluggy, setAttachingPluggy] = useState(false);
+  const [syncingPluggy, setSyncingPluggy] = useState(false);
+  const [disconnectingPluggyId, setDisconnectingPluggyId] = useState<string | null>(null);
+  const [pluggyError, setPluggyError] = useState<string | null>(null);
+  const [lastPluggySyncFeedback, setLastPluggySyncFeedback] = useState<string | null>(null);
+  const [pluggyFallbackOpen, setPluggyFallbackOpen] = useState(false);
+  const [pluggyItemIdInput, setPluggyItemIdInput] = useState('');
+  const pluggyPopupCleanupRef = useRef<(() => void) | null>(null);
+
   // MCP Catalog state
   const [mcpItems, setMcpItems] = useState<McpCatalogItem[]>([]);
   const [mcpBusyId, setMcpBusyId] = useState<string | null>(null);
@@ -206,6 +234,8 @@ export function ConnectorsPage({
   const [mcpModalError, setMcpModalError] = useState<string | null>(null);
   const [syncingNotion, setSyncingNotion] = useState(false);
   const [notionSyncFeedback, setNotionSyncFeedback] = useState<string | null>(null);
+  const [syncingLinear, setSyncingLinear] = useState(false);
+  const [linearSyncFeedback, setLinearSyncFeedback] = useState<string | null>(null);
 
   // SSE job state (shared by Google Workspace & GitHub syncs)
   const [jobRunning, setJobRunning] = useState(false);
@@ -228,15 +258,27 @@ export function ConnectorsPage({
   const onProcessingChangedRef = useRef(onProcessingChanged);
   onProcessingChangedRef.current = onProcessingChanged;
 
-  const isProcessing = syncingGoogle || syncingGithub || syncingNotion || jobRunning;
+  const isProcessing =
+    syncingGoogle ||
+    syncingGithub ||
+    syncingNotion ||
+    syncingLinear ||
+    syncingPluggy ||
+    attachingPluggy ||
+    jobRunning;
 
   useEffect(() => {
     onProcessingChangedRef.current?.(isProcessing);
   }, [isProcessing]);
 
+  const pluggyConnected = Boolean(
+    pluggyStatus && (pluggyStatus.connected || pluggyStatus.items.length > 0),
+  );
+
   const totalConnectedCount =
     (googleStatus?.connected ? 1 : 0) +
     (githubStatus?.connected ? 1 : 0) +
+    (pluggyConnected ? 1 : 0) +
     mcpItems.filter((item) => item.connected).length;
 
   useEffect(() => {
@@ -253,6 +295,7 @@ export function ConnectorsPage({
   useEffect(() => {
     return () => {
       closeEventSource();
+      pluggyPopupCleanupRef.current?.();
     };
   }, [closeEventSource]);
 
@@ -277,10 +320,11 @@ export function ConnectorsPage({
     setLoading(true);
     setLoadError(null);
     try {
-      const [gRes, ghRes, mcpRes] = await Promise.allSettled([
+      const [gRes, ghRes, mcpRes, pluggyRes] = await Promise.allSettled([
         apiGetGoogleConnectorStatus(),
         apiGetGitHubConnectorStatus(),
         apiGetMcpCatalog(),
+        apiGetPluggyStatus(),
       ]);
 
       if (gRes.status === 'fulfilled') {
@@ -309,13 +353,29 @@ export function ConnectorsPage({
         setMcpItems(mcpRes.value.items);
       }
 
-      if (gRes.status === 'rejected' && ghRes.status === 'rejected' && mcpRes.status === 'rejected') {
+      if (pluggyRes.status === 'fulfilled') {
+        const nextPluggy = pluggyRes.value;
+        setPluggyStatus(nextPluggy);
+        if (!hasInitializedPluggyDetails) {
+          setPluggyDetailsOpen(!nextPluggy.configured);
+          setHasInitializedPluggyDetails(true);
+        } else if (nextPluggy.configured) {
+          setPluggyDetailsOpen(false);
+        }
+      }
+
+      if (
+        gRes.status === 'rejected' &&
+        ghRes.status === 'rejected' &&
+        mcpRes.status === 'rejected' &&
+        pluggyRes.status === 'rejected'
+      ) {
         setLoadError('Não foi possível carregar os conectores do servidor local.');
       }
     } finally {
       setLoading(false);
     }
-  }, [hasInitializedOauthDetails]);
+  }, [hasInitializedOauthDetails, hasInitializedPluggyDetails]);
 
   useEffect(() => {
     void fetchAll();
@@ -571,6 +631,261 @@ export function ConnectorsPage({
     }
   };
 
+  // Pluggy Open Finance handlers
+  const handleSavePluggyCredentials = async () => {
+    const trimmedClientId = pluggyClientIdInput.trim();
+    if (!trimmedClientId) {
+      setPluggyError('Informe o Client ID da Pluggy para salvar.');
+      return;
+    }
+
+    setSavingPluggyConfig(true);
+    setPluggyError(null);
+    setPluggyConfigFeedback(null);
+    try {
+      const updated = await apiUpdatePluggyConfig({
+        clientId: trimmedClientId,
+        ...(pluggyClientSecretInput.trim()
+          ? { clientSecret: pluggyClientSecretInput.trim() }
+          : {}),
+      });
+      setPluggyStatus(updated);
+      setPluggyClientIdInput('');
+      setPluggyClientSecretInput('');
+      setPluggyConfigFeedback('Credenciais salvas localmente.');
+      if (updated.configured) {
+        setPluggyDetailsOpen(false);
+      }
+    } catch (err) {
+      setPluggyError(
+        err instanceof Error ? err.message : 'Erro ao salvar credenciais da Pluggy.',
+      );
+    } finally {
+      setSavingPluggyConfig(false);
+    }
+  };
+
+  const attachPluggyItemById = async (itemId: string, institutionName?: string) => {
+    setAttachingPluggy(true);
+    setPluggyError(null);
+    setLastPluggySyncFeedback(null);
+    try {
+      const res = await apiAttachPluggyItem({
+        itemId,
+        ...(institutionName ? { institutionName } : {}),
+      });
+      setPluggyStatus(res.status);
+      setPluggyItemIdInput('');
+      setPluggyFallbackOpen(false);
+      setLastPluggySyncFeedback(res.summary || res.status.lastSyncSummary || null);
+      onMemoryUpdatedRef.current?.();
+      if (res.jobId) {
+        connectJobSse(res.jobId, 'Organizando contas, B3 e transações na memória...');
+      }
+    } catch (err) {
+      setPluggyError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível vincular a instituição do Pluggy.',
+      );
+    } finally {
+      setAttachingPluggy(false);
+    }
+  };
+
+  const handleConnectPluggy = async () => {
+    pluggyPopupCleanupRef.current?.();
+    setConnectingPluggy(true);
+    setPluggyError(null);
+    try {
+      const { widgetUrl } = await apiCreatePluggyConnectToken();
+      const width = 460;
+      const height = 700;
+      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+      const popup = window.open(
+        widgetUrl,
+        'pluggy-connect',
+        `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`,
+      );
+
+      if (!popup) {
+        setConnectingPluggy(false);
+        setPluggyFallbackOpen(true);
+        setPluggyError(
+          'O navegador bloqueou a janela popup. Libere popups para este site ou conecte usando o Item ID abaixo.',
+        );
+        return;
+      }
+
+      let cleaned = false;
+      let closedTimer: number | null = null;
+
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        window.removeEventListener('message', handleMessage);
+        if (closedTimer !== null) {
+          window.clearInterval(closedTimer);
+          closedTimer = null;
+        }
+        if (pluggyPopupCleanupRef.current === cleanup) {
+          pluggyPopupCleanupRef.current = null;
+        }
+      };
+
+      const handleMessage = (event: MessageEvent) => {
+        try {
+          const originHost = new URL(event.origin).hostname;
+          if (!originHost.endsWith('pluggy.ai')) return;
+        } catch {
+          return;
+        }
+
+        let payload: Record<string, unknown> | null = null;
+        if (typeof event.data === 'string') {
+          try {
+            const parsed = JSON.parse(event.data) as unknown;
+            if (parsed && typeof parsed === 'object') {
+              payload = parsed as Record<string, unknown>;
+            }
+          } catch {
+            return;
+          }
+        } else if (event.data && typeof event.data === 'object') {
+          payload = event.data as Record<string, unknown>;
+        }
+        if (!payload) return;
+
+        const evtName = String(payload.event ?? payload.type ?? '').toUpperCase();
+        const nestedData =
+          payload.data && typeof payload.data === 'object'
+            ? (payload.data as Record<string, unknown>)
+            : null;
+        const itemObj =
+          nestedData?.item && typeof nestedData.item === 'object'
+            ? (nestedData.item as Record<string, unknown>)
+            : payload.item && typeof payload.item === 'object'
+              ? (payload.item as Record<string, unknown>)
+              : null;
+
+        const itemId =
+          typeof itemObj?.id === 'string'
+            ? itemObj.id
+            : typeof payload.itemId === 'string'
+              ? payload.itemId
+              : typeof nestedData?.itemId === 'string'
+                ? nestedData.itemId
+                : '';
+
+        const connectorObj =
+          itemObj?.connector && typeof itemObj.connector === 'object'
+            ? (itemObj.connector as Record<string, unknown>)
+            : null;
+        const institutionName =
+          typeof connectorObj?.name === 'string'
+            ? connectorObj.name
+            : typeof payload.institutionName === 'string'
+              ? payload.institutionName
+              : undefined;
+
+        if ((evtName === 'SUCCESS' || evtName === 'ONSUCCESS') && itemId) {
+          cleanup();
+          setConnectingPluggy(false);
+          try {
+            popup.close();
+          } catch {
+            // Ignore cross-origin close errors
+          }
+          void attachPluggyItemById(itemId, institutionName);
+          return;
+        }
+
+        if (evtName === 'ERROR' || evtName === 'ONERROR') {
+          cleanup();
+          setConnectingPluggy(false);
+          const msg =
+            typeof payload.message === 'string'
+              ? payload.message
+              : 'Não foi possível concluir a conexão no Pluggy Connect.';
+          setPluggyError(msg);
+          return;
+        }
+
+        if (evtName === 'CLOSE' || evtName === 'ONCLOSE') {
+          cleanup();
+          setConnectingPluggy(false);
+        }
+      };
+
+      window.addEventListener('message', handleMessage);
+      closedTimer = window.setInterval(() => {
+        if (popup.closed) {
+          cleanup();
+          setConnectingPluggy(false);
+        }
+      }, 500);
+      pluggyPopupCleanupRef.current = cleanup;
+    } catch (err) {
+      setPluggyError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível iniciar o widget Open Finance da Pluggy.',
+      );
+      setConnectingPluggy(false);
+    }
+  };
+
+  const handleManualAttachPluggy = async () => {
+    const trimmed = pluggyItemIdInput.trim();
+    if (!trimmed) {
+      setPluggyError('Informe o Item ID retornado pela Pluggy para conectar.');
+      return;
+    }
+    await attachPluggyItemById(trimmed);
+  };
+
+  const handleSyncPluggy = async () => {
+    setSyncingPluggy(true);
+    setPluggyError(null);
+    setLastPluggySyncFeedback(null);
+    try {
+      const res = await apiSyncPluggyFinance();
+      setPluggyStatus(res.status);
+      setLastPluggySyncFeedback(res.summary || res.status.lastSyncSummary || null);
+      onMemoryUpdatedRef.current?.();
+      if (res.jobId) {
+        connectJobSse(res.jobId, 'Organizando contas, B3 e transações na memória...');
+      }
+    } catch (err) {
+      setPluggyError(
+        err instanceof Error ? err.message : 'Erro ao sincronizar finanças via Pluggy.',
+      );
+    } finally {
+      setSyncingPluggy(false);
+    }
+  };
+
+  const handleDisconnectPluggy = async (itemId?: string) => {
+    setDisconnectingPluggyId(itemId ?? '__all__');
+    setPluggyError(null);
+    try {
+      const updated = await apiDisconnectPluggy(itemId);
+      setPluggyStatus(updated);
+      if (!itemId || updated.items.length === 0) {
+        setLastPluggySyncFeedback(null);
+      }
+    } catch (err) {
+      setPluggyError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível desconectar a conta Open Finance.',
+      );
+    } finally {
+      setDisconnectingPluggyId(null);
+    }
+  };
+
   // MCP handlers
   const handleClickConnectMcp = async (item: McpCatalogItem) => {
     setMcpError(null);
@@ -673,6 +988,9 @@ export function ConnectorsPage({
       if (item.id === 'notion') {
         setNotionSyncFeedback(null);
       }
+      if (item.id === 'linear') {
+        setLinearSyncFeedback(null);
+      }
     } catch (err) {
       setMcpError(
         err instanceof Error ? err.message : `Não foi possível desconectar ${item.name}.`,
@@ -699,6 +1017,26 @@ export function ConnectorsPage({
       );
     } finally {
       setSyncingNotion(false);
+    }
+  };
+
+  const handleSyncLinear = async () => {
+    setSyncingLinear(true);
+    setMcpError(null);
+    setLinearSyncFeedback(null);
+    try {
+      const res = await apiSyncLinearWorkspace();
+      setLinearSyncFeedback(res.summary);
+      onMemoryUpdatedRef.current?.();
+      if (res.jobId) {
+        connectJobSse(res.jobId, 'Organizando issues e projetos do Linear na memória...');
+      }
+    } catch (err) {
+      setMcpError(
+        err instanceof Error ? err.message : 'Erro ao sincronizar issues do Linear.',
+      );
+    } finally {
+      setSyncingLinear(false);
     }
   };
 
@@ -1463,6 +1801,383 @@ export function ConnectorsPage({
                   </div>
                 </form>
               </article>
+
+              {/* Card 3: Open Finance & B3 (Pluggy) */}
+              <article className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.04)]">
+                {/* Header */}
+                <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-5 py-4">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
+                        (pluggyStatus?.items.length ?? 0) > 0
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-zinc-200 bg-[#FAFAFA] text-zinc-700'
+                      }`}
+                    >
+                      <Landmark className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+                        Open Finance &amp; B3 (Pluggy)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-zinc-500">
+                        Bancos · Corretoras B3 · Renda Fixa
+                      </p>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      (pluggyStatus?.items.length ?? 0) > 0
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : pluggyStatus?.configured
+                          ? 'border-zinc-200 bg-[#FAFAFA] text-zinc-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        (pluggyStatus?.items.length ?? 0) > 0
+                          ? 'bg-emerald-600'
+                          : pluggyStatus?.configured
+                            ? 'bg-zinc-400'
+                            : 'bg-amber-600'
+                      }`}
+                    />
+                    {loading && !pluggyStatus
+                      ? 'Verificando'
+                      : (pluggyStatus?.items.length ?? 0) > 0
+                        ? `${pluggyStatus?.items.length} ${pluggyStatus?.items.length === 1 ? 'conta' : 'contas'}`
+                        : pluggyStatus?.configured
+                          ? 'Pronto'
+                          : 'Configurar'}
+                  </span>
+                </div>
+
+                {/* Body */}
+                <div className="flex flex-1 flex-col justify-between">
+                  <div className="space-y-4 px-5 py-4">
+                    <div className="space-y-2">
+                      <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                        100% privado
+                      </span>
+                      <p className="text-sm leading-relaxed text-zinc-600">
+                        Contas, investimentos B3, Renda Fixa e transações via Open Finance Brasil —
+                        nunca publicado no Público.
+                      </p>
+                    </div>
+
+                    {pluggyStatus && pluggyStatus.items.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-medium text-zinc-700">
+                          Instituições conectadas
+                        </p>
+                        <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 bg-[#FAFAFA]">
+                          {pluggyStatus.items.map((item) => {
+                            const removingThis = disconnectingPluggyId === item.itemId;
+                            return (
+                              <li
+                                key={item.itemId}
+                                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-medium text-zinc-900">
+                                    {item.institutionName}
+                                  </p>
+                                  <p className="truncate font-mono text-[11px] tabular-nums text-zinc-500">
+                                    {item.lastSyncAt
+                                      ? `Sync ${formatDateTime(item.lastSyncAt)}`
+                                      : `Conectado ${formatDateTime(item.connectedAt)}`}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDisconnectPluggy(item.itemId)}
+                                  disabled={
+                                    Boolean(disconnectingPluggyId) ||
+                                    syncingPluggy ||
+                                    attachingPluggy ||
+                                    jobRunning
+                                  }
+                                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded px-2 text-xs font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 sm:min-h-[28px] sm:text-[11px]"
+                                >
+                                  {removingThis && <Loader2 className="h-3 w-3 animate-spin" />}
+                                  <span>Desconectar</span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleSyncPluggy()}
+                            disabled={
+                              syncingPluggy ||
+                              attachingPluggy ||
+                              jobRunning ||
+                              Boolean(disconnectingPluggyId)
+                            }
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-md bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800 active:translate-y-[0.5px] disabled:opacity-50 sm:min-h-[36px] sm:py-1.5"
+                          >
+                            {(syncingPluggy || jobRunning) && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            )}
+                            <span>
+                              {syncingPluggy
+                                ? 'Coletando...'
+                                : jobRunning
+                                  ? 'Processando...'
+                                  : 'Sincronizar finanças'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleDisconnectPluggy()}
+                            disabled={
+                              Boolean(disconnectingPluggyId) ||
+                              syncingPluggy ||
+                              attachingPluggy ||
+                              jobRunning
+                            }
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 active:translate-y-[0.5px] disabled:opacity-50 sm:min-h-[36px] sm:py-1.5"
+                          >
+                            {disconnectingPluggyId === '__all__' && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            )}
+                            <span>Desconectar tudo</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pluggyStatus?.configured ? (
+                      <div className="space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectPluggy()}
+                          disabled={
+                            connectingPluggy || attachingPluggy || savingPluggyConfig || jobRunning
+                          }
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-blue-800 active:translate-y-[0.5px] disabled:opacity-50 sm:min-h-[38px]"
+                        >
+                          {connectingPluggy || attachingPluggy ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Plug className="h-4 w-4" />
+                          )}
+                          <span>
+                            {attachingPluggy
+                              ? 'Vinculando instituição...'
+                              : connectingPluggy
+                                ? 'Aguardando Pluggy Connect...'
+                                : 'Conectar banco ou corretora'}
+                          </span>
+                        </button>
+
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setPluggyFallbackOpen((prev) => !prev)}
+                            className="text-xs font-medium text-zinc-500 underline underline-offset-2 transition-colors hover:text-zinc-900"
+                          >
+                            Já tem um Item ID ou popup bloqueado?
+                          </button>
+
+                          {pluggyFallbackOpen && (
+                            <div className="mt-2 flex flex-col gap-2 rounded-md border border-zinc-200 bg-[#FAFAFA] p-2.5 sm:flex-row sm:items-center">
+                              <input
+                                type="text"
+                                value={pluggyItemIdInput}
+                                onChange={(e) => setPluggyItemIdInput(e.target.value)}
+                                placeholder="Cole o Item ID (UUID)"
+                                disabled={attachingPluggy || jobRunning}
+                                className="min-h-[40px] flex-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-blue-700 focus:outline-none sm:min-h-[34px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleManualAttachPluggy()}
+                                disabled={
+                                  attachingPluggy || jobRunning || !pluggyItemIdInput.trim()
+                                }
+                                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 sm:min-h-[34px]"
+                              >
+                                {attachingPluggy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                <span>Conectar Item ID</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      !loading && (
+                        <p className="text-xs text-zinc-500">
+                          Configure suas credenciais abaixo para ativar a conexão Open Finance.
+                        </p>
+                      )
+                    )}
+
+                    {pluggyError && (
+                      <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{pluggyError}</span>
+                      </div>
+                    )}
+
+                    {(pluggyStatus?.lastSyncAt ||
+                      pluggyStatus?.lastSyncSummary ||
+                      lastPluggySyncFeedback) && (
+                      <div className="space-y-1 rounded-md border border-zinc-200 bg-[#FAFAFA] px-3 py-2.5 text-xs text-zinc-600">
+                        {pluggyStatus?.lastSyncAt && (
+                          <p className="text-[11px] text-zinc-500">
+                            Última sincronização:{' '}
+                            <span className="font-mono font-medium tabular-nums text-zinc-700">
+                              {formatDateTime(pluggyStatus.lastSyncAt)}
+                            </span>
+                          </p>
+                        )}
+                        {(lastPluggySyncFeedback || pluggyStatus?.lastSyncSummary) && (
+                          <p className="text-zinc-700">
+                            {lastPluggySyncFeedback || pluggyStatus?.lastSyncSummary}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Disclosure Footer: Configuração Pluggy (Sandbox grátis) */}
+                  <details
+                    open={pluggyDetailsOpen}
+                    onToggle={(e) => setPluggyDetailsOpen(e.currentTarget.open)}
+                    className="group border-t border-zinc-200 bg-[#FAFAFA]/60 px-5 py-3"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-zinc-500 transition-colors hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <ChevronRight className="h-3.5 w-3.5 text-zinc-400 transition-transform group-open:rotate-90" />
+                        <span>Configuração Pluggy (Sandbox grátis)</span>
+                      </span>
+                      {pluggyStatus?.clientIdPreview && (
+                        <span className="truncate font-mono text-[11px] text-zinc-400">
+                          {pluggyStatus.clientIdPreview}
+                        </span>
+                      )}
+                    </summary>
+
+                    <div className="mt-3.5 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
+                        <span>Obtenha suas chaves gratuitas no painel da Pluggy:</span>
+                        <a
+                          href="https://dashboard.pluggy.ai"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                        >
+                          <span>dashboard.pluggy.ai</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div>
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="pluggy-client-id"
+                              className="text-xs font-medium text-zinc-700"
+                            >
+                              Client ID
+                            </label>
+                            {pluggyStatus?.clientIdPreview && (
+                              <span className="font-mono text-[11px] text-zinc-400">
+                                Atual: {pluggyStatus.clientIdPreview}
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            id="pluggy-client-id"
+                            type="text"
+                            value={pluggyClientIdInput}
+                            onChange={(e) => setPluggyClientIdInput(e.target.value)}
+                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            className="min-h-[40px] w-full rounded-md border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-blue-700 focus:outline-none sm:min-h-[34px]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="pluggy-client-secret"
+                              className="text-xs font-medium text-zinc-700"
+                            >
+                              Client Secret
+                            </label>
+                            {pluggyStatus?.hasClientSecret && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                                Configurado
+                              </span>
+                            )}
+                          </div>
+                          <div className="relative">
+                            <input
+                              id="pluggy-client-secret"
+                              type={showPluggySecret ? 'text' : 'password'}
+                              value={pluggyClientSecretInput}
+                              onChange={(e) => setPluggyClientSecretInput(e.target.value)}
+                              placeholder={
+                                pluggyStatus?.hasClientSecret
+                                  ? 'Manter secret atual ou colar novo'
+                                  : 'Cole o Client Secret'
+                              }
+                              className="min-h-[40px] w-full rounded-md border border-zinc-200 bg-white px-3 py-1.5 pr-10 font-mono text-xs text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-blue-700 focus:outline-none sm:min-h-[34px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPluggySecret((prev) => !prev)}
+                              aria-label={showPluggySecret ? 'Ocultar secret' : 'Mostrar secret'}
+                              className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-zinc-400 hover:text-zinc-700"
+                            >
+                              {showPluggySecret ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSavePluggyCredentials()}
+                            disabled={savingPluggyConfig || !pluggyClientIdInput.trim()}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 sm:min-h-[32px]"
+                          >
+                            {savingPluggyConfig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>Salvar credenciais</span>
+                          </button>
+
+                          {pluggyConfigFeedback && (
+                            <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
+                              <Check className="h-3.5 w-3.5" />
+                              {pluggyConfigFeedback}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="border-t border-zinc-200 pt-3 text-xs leading-relaxed text-zinc-500">
+                        Sem conta Pluggy? Você também pode subir planilhas{' '}
+                        <code className="font-mono text-[11px] text-zinc-700">.xlsx</code> da B3 ou
+                        extratos <code className="font-mono text-[11px] text-zinc-700">.ofx</code>{' '}
+                        grátis na aba Importar.
+                      </p>
+                    </div>
+                  </details>
+                </div>
+              </article>
             </div>
           </section>
 
@@ -1603,10 +2318,31 @@ export function ConnectorsPage({
                                   </span>
                                 </button>
                               )}
+                              {item.id === 'linear' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSyncLinear()}
+                                  disabled={busy || syncingLinear || jobRunning}
+                                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 active:translate-y-[0.5px] disabled:opacity-50 sm:min-h-[30px]"
+                                >
+                                  {syncingLinear ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {syncingLinear ? 'Sincronizando...' : 'Sincronizar issues'}
+                                  </span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void handleDisconnectMcp(item)}
-                                disabled={busy || (item.id === 'notion' && (syncingNotion || jobRunning))}
+                                disabled={
+                                  busy ||
+                                  (item.id === 'notion' && (syncingNotion || jobRunning)) ||
+                                  (item.id === 'linear' && (syncingLinear || jobRunning))
+                                }
                                 className="inline-flex min-h-[38px] items-center gap-1 rounded px-2 text-xs font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 sm:min-h-[30px] sm:text-[11px]"
                               >
                                 {busy && <Loader2 className="h-3 w-3 animate-spin" />}
@@ -1643,6 +2379,12 @@ export function ConnectorsPage({
                         <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800">
                           <Check className="h-3 w-3 shrink-0" />
                           <span>{notionSyncFeedback}</span>
+                        </div>
+                      )}
+                      {item.id === 'linear' && item.connected && linearSyncFeedback && (
+                        <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800">
+                          <Check className="h-3 w-3 shrink-0" />
+                          <span>{linearSyncFeedback}</span>
                         </div>
                       )}
                     </div>

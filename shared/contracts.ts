@@ -291,6 +291,41 @@ export const McpConnectRequestSchema = z.object({
 export type McpConnectRequest = z.infer<typeof McpConnectRequestSchema>;
 
 // ============================================================================
+// Open Finance Brasil & Investimentos (Pluggy)
+// ============================================================================
+
+export const PluggyItemSummarySchema = z.object({
+  itemId: z.string().min(1),
+  institutionName: z.string().min(1),
+  connectedAt: z.string(),
+  lastSyncAt: z.string().optional(),
+});
+export type PluggyItemSummary = z.infer<typeof PluggyItemSummarySchema>;
+
+export const PluggyConnectorStatusSchema = z.object({
+  configured: z.boolean(),
+  connected: z.boolean(),
+  clientIdPreview: z.string().optional(),
+  hasClientSecret: z.boolean(),
+  items: z.array(PluggyItemSummarySchema),
+  lastSyncAt: z.string().optional(),
+  lastSyncSummary: z.string().optional(),
+});
+export type PluggyConnectorStatus = z.infer<typeof PluggyConnectorStatusSchema>;
+
+export const PluggyConfigUpdateSchema = z.object({
+  clientId: z.string().min(1),
+  clientSecret: z.string().optional(),
+});
+export type PluggyConfigUpdate = z.infer<typeof PluggyConfigUpdateSchema>;
+
+export const PluggyItemAttachSchema = z.object({
+  itemId: z.string().min(1),
+  institutionName: z.string().optional(),
+});
+export type PluggyItemAttach = z.infer<typeof PluggyItemAttachSchema>;
+
+// ============================================================================
 // Personal Agent Proactive Chat
 // ============================================================================
 

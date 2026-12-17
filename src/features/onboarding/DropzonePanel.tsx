@@ -25,7 +25,7 @@ interface DropzonePanelProps {
   onImportUrl?: (url: string) => Promise<boolean | void> | boolean | void;
 }
 
-const ACCEPTED_EXTENSIONS = '.txt,.md,.pdf,.csv';
+const ACCEPTED_EXTENSIONS = '.txt,.md,.pdf,.csv,.json,.xlsx,.ofx';
 
 function formatCharCount(count: number): string {
   if (count >= 1000) {
@@ -128,7 +128,7 @@ export function DropzonePanel({
       <div>
         <h2 className="text-sm font-semibold tracking-tight text-zinc-900">Arquivos</h2>
         <p className="mt-1 text-sm leading-relaxed text-zinc-600">
-          Envie conversas do WhatsApp (<code className="font-mono text-xs text-zinc-700">.txt</code>), notas (<code className="font-mono text-xs text-zinc-700">.md</code>), planilhas CSV ou PDFs para estruturar sua memória local.
+          Envie conversas do WhatsApp (<code className="font-mono text-xs text-zinc-700">.txt</code>), carteira da B3 (<code className="font-mono text-xs text-zinc-700">.xlsx</code>), extratos (<code className="font-mono text-xs text-zinc-700">.ofx</code>), exportações de IA (<code className="font-mono text-xs text-zinc-700">.json</code>) ou notas e PDFs para estruturar sua memória local.
         </p>
       </div>
 
@@ -187,8 +187,8 @@ export function DropzonePanel({
                 escolha do computador
               </span>
             </p>
-            <p className="mt-1 font-mono text-xs tabular-nums text-zinc-500">
-              .txt · .md · .pdf · .csv — até 25 MB
+            <p className="mt-1 text-xs tabular-nums text-zinc-500">
+              WhatsApp (.txt), B3/Excel (.xlsx), extratos (.ofx), ChatGPT/Claude (.json), PDF, Markdown ou CSV · até 25 MB
             </p>
           </>
         )}
@@ -219,7 +219,7 @@ export function DropzonePanel({
                   setUrlDraft(e.target.value);
                   if (urlInputError) setUrlInputError(null);
                 }}
-                placeholder="https://..."
+                placeholder="https://... (site, artigo, RSS ou feed do YouTube)"
                 className="min-h-[40px] w-full rounded-md border border-zinc-300 bg-white pr-3 pl-8 text-sm text-zinc-900 placeholder:text-zinc-400 sm:min-h-[36px]"
               />
             </div>
@@ -257,28 +257,56 @@ export function DropzonePanel({
           </span>
         </div>
 
-        {/* Native <details> WhatsApp export guide */}
-        <details className="group rounded-lg border border-zinc-200/90 bg-white shadow-2xs">
-          <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium text-zinc-600 transition-colors hover:text-zinc-900 sm:min-h-[34px] [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex items-center gap-1.5">
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 group-open:rotate-90 group-open:text-blue-700" />
-              <span>Como exportar uma conversa do WhatsApp</span>
-            </span>
-            <span className="font-mono text-[11px] text-zinc-400">.txt</span>
-          </summary>
-          <ol className="space-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-3 text-xs leading-relaxed text-zinc-600">
-            <li>1. Abra a conversa desejada no WhatsApp.</li>
-            <li>
-              2. Toque no nome do contato ou em{' '}
-              <strong className="font-medium text-zinc-800">⋮ → Mais</strong> e selecione{' '}
-              <strong className="font-medium text-zinc-800">Exportar conversa</strong>.
-            </li>
-            <li>
-              3. Escolha <strong className="font-medium text-zinc-800">Sem mídia</strong> e envie o
-              arquivo <code className="font-mono text-[11px] text-zinc-800">.txt</code> acima.
-            </li>
-          </ol>
-        </details>
+        {/* Native <details> export guides */}
+        <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-2">
+          <details className="group rounded-lg border border-zinc-200/90 bg-white shadow-2xs">
+            <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium text-zinc-600 transition-colors hover:text-zinc-900 sm:min-h-[34px] [&::-webkit-details-marker]:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 group-open:rotate-90 group-open:text-blue-700" />
+                <span>Como exportar uma conversa do WhatsApp</span>
+              </span>
+              <span className="shrink-0 font-mono text-[11px] text-zinc-400">.txt</span>
+            </summary>
+            <ol className="space-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-3 text-xs leading-relaxed text-zinc-600">
+              <li>1. Abra a conversa desejada no WhatsApp.</li>
+              <li>
+                2. Toque no nome do contato ou em{' '}
+                <strong className="font-medium text-zinc-800">⋮ → Mais</strong> e selecione{' '}
+                <strong className="font-medium text-zinc-800">Exportar conversa</strong>.
+              </li>
+              <li>
+                3. Escolha <strong className="font-medium text-zinc-800">Sem mídia</strong> e envie o
+                arquivo <code className="font-mono text-[11px] text-zinc-800">.txt</code> acima.
+              </li>
+            </ol>
+          </details>
+
+          <details className="group rounded-lg border border-zinc-200/90 bg-white shadow-2xs">
+            <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium text-zinc-600 transition-colors hover:text-zinc-900 sm:min-h-[34px] [&::-webkit-details-marker]:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 group-open:rotate-90 group-open:text-blue-700" />
+                <span>Como exportar carteira da B3 (.xlsx) ou extrato (.ofx)</span>
+              </span>
+              <span className="shrink-0 font-mono text-[11px] text-zinc-400">.xlsx / .ofx</span>
+            </summary>
+            <ol className="space-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-3 text-xs leading-relaxed text-zinc-600">
+              <li>
+                1. Acesse a <strong className="font-medium text-zinc-800">Área do Investidor</strong>{' '}
+                em <code className="font-mono text-[11px] text-zinc-800">investidor.b3.com.br</code>.
+              </li>
+              <li>
+                2. Entre em <strong className="font-medium text-zinc-800">Extratos / Posição</strong>{' '}
+                e clique em <strong className="font-medium text-zinc-800">Exportar Excel</strong>{' '}
+                (<code className="font-mono text-[11px] text-zinc-800">.xlsx</code>).
+              </li>
+              <li>
+                3. Para bancos, abra o Internet Banking e selecione{' '}
+                <strong className="font-medium text-zinc-800">Exportar extrato</strong> no formato{' '}
+                <code className="font-mono text-[11px] text-zinc-800">.ofx</code>.
+              </li>
+            </ol>
+          </details>
+        </div>
       </div>
 
       {/* Error */}

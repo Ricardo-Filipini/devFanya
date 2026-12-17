@@ -239,7 +239,8 @@ async function fetchSafeUrl(initialUrl: string): Promise<{
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         headers: {
           'User-Agent': 'FANYA-Memory-Importer/1.0 (+https://fanya.app)',
-          Accept: 'text/html, text/markdown, text/plain, application/xhtml+xml;q=0.9, */*;q=0.2',
+          Accept:
+            'text/html, text/markdown, text/plain, application/rss+xml, application/atom+xml, application/xml, application/xhtml+xml;q=0.9, */*;q=0.2',
           'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
         },
       });
@@ -291,6 +292,9 @@ async function fetchSafeUrl(initialUrl: string): Promise<{
       contentType.includes('text/') ||
       contentType.includes('application/xhtml+xml') ||
       contentType.includes('application/xml') ||
+      contentType.includes('application/rss+xml') ||
+      contentType.includes('application/atom+xml') ||
+      contentType.includes('+xml') ||
       contentType.includes('application/json');
 
     if (!isAllowedTextType) {
@@ -432,11 +436,138 @@ function decodeHtmlEntities(text: string): string {
   });
 }
 
+function stripCdataAndHtml(raw: string): string {
+  const withoutCdata = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1');
+  const withLineBreaks = withoutCdata
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeHtmlEntities(cleanTextInvisibleChars(withLineBreaks))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractXmlTagText(block: string, tagNames: readonly string[]): string {
+  for (const tag of tagNames) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`<${escaped}\\b[^>]*>([\\s\\S]*?)<\\/${escaped}>`, 'i');
+    const match = re.exec(block);
+    if (match) {
+      const cleaned = stripCdataAndHtml(match[1]);
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+function extractFeedItemLink(block: string): string {
+  // Atom <link rel="alternate" href="..."/> or <link href="..."/>
+  const alternateMatch = /<link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i.exec(
+    block,
+  );
+  if (alternateMatch?.[1]) {
+    return decodeHtmlEntities(alternateMatch[1].trim());
+  }
+  const hrefFirstMatch = /<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i.exec(block);
+  if (hrefFirstMatch?.[1]) {
+    return decodeHtmlEntities(hrefFirstMatch[1].trim());
+  }
+  // RSS <link>https://...</link>
+  return extractXmlTagText(block, ['link']);
+}
+
+function extractRssOrAtomFeed(
+  rawBody: string,
+  fallbackUrl: string,
+): { title: string; text: string } | null {
+  const isRss = /<rss\b/i.test(rawBody) || /<channel\b/i.test(rawBody);
+  const isAtom = /<feed\b/i.test(rawBody);
+  if (!isRss && !isAtom) {
+    return null;
+  }
+
+  const itemRegex = isAtom && !isRss
+    ? /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi
+    : /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+
+  const entryBlocks: string[] = [];
+  let firstMatchIndex = rawBody.length;
+  let match: RegExpExecArray | null;
+  while ((match = itemRegex.exec(rawBody)) !== null) {
+    if (entryBlocks.length === 0) {
+      firstMatchIndex = match.index;
+    }
+    entryBlocks.push(match[1]);
+    if (entryBlocks.length >= 15) break;
+  }
+
+  // Fallback: if detected <feed> or <rss> but no <entry>/<item> matched, check the opposite tag
+  if (entryBlocks.length === 0) {
+    const fallbackRegex = isRss
+      ? /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi
+      : /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+    while ((match = fallbackRegex.exec(rawBody)) !== null) {
+      if (entryBlocks.length === 0) {
+        firstMatchIndex = match.index;
+      }
+      entryBlocks.push(match[1]);
+      if (entryBlocks.length >= 15) break;
+    }
+  }
+
+  if (entryBlocks.length === 0) {
+    return null;
+  }
+
+  const headerChunk = rawBody.slice(0, firstMatchIndex);
+  const feedTitle =
+    extractXmlTagText(headerChunk, ['title']) || new URL(fallbackUrl).hostname;
+  const feedSubtitle = extractXmlTagText(headerChunk, ['subtitle', 'description']);
+
+  const sections: string[] = [];
+  if (feedSubtitle) {
+    sections.push(`_${feedSubtitle}_`);
+  }
+  sections.push(`## Publicações recentes (${entryBlocks.length})`);
+
+  for (const block of entryBlocks) {
+    const itemTitle = extractXmlTagText(block, ['title']) || 'Item sem título';
+    const published = extractXmlTagText(block, ['pubDate', 'published', 'updated', 'dc:date']);
+    const link = extractFeedItemLink(block);
+    const rawSummary = extractXmlTagText(block, [
+      'summary',
+      'description',
+      'content:encoded',
+      'content',
+      'media:description',
+    ]);
+    const summary =
+      rawSummary.length > 900 ? `${rawSummary.slice(0, 897).trim()}...` : rawSummary;
+
+    const itemLines: string[] = [`### ${itemTitle}`];
+    if (published) itemLines.push(`- **Publicado em:** ${published}`);
+    if (link) itemLines.push(`- **Link:** ${link}`);
+    if (summary) itemLines.push('', summary);
+    sections.push(itemLines.join('\n'));
+  }
+
+  return {
+    title: feedTitle,
+    text: sections.join('\n\n').trim(),
+  };
+}
+
 function extractTitleAndVisibleText(
   rawBody: string,
   contentType: string,
   fallbackUrl: string,
 ): { title: string; text: string } {
+  const feedResult = extractRssOrAtomFeed(rawBody, fallbackUrl);
+  if (feedResult) {
+    return feedResult;
+  }
+
   const isHtml = contentType.includes('html') || /<!doctype\s+html|<html[\s>]/i.test(rawBody);
 
   if (!isHtml) {

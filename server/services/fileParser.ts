@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { extractText, getDocumentProxy } from 'unpdf';
 import type { UploadRecord } from '../../shared/contracts.js';
+import { parseOfxBuffer, parseXlsxFinancialBuffer } from './financialParsers.js';
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const DEFAULT_SAMPLING_BUDGET_CHARS = 45_000;
@@ -11,6 +12,8 @@ export type DetectedFileKind =
   | 'markdown'
   | 'csv'
   | 'ai-chat-export'
+  | 'b3-xlsx'
+  | 'bank-ofx'
   | 'text';
 
 export interface IncomingFileInput {
@@ -650,6 +653,13 @@ export async function parseSingleFile(input: IncomingFileInput): Promise<ParsedS
 
   const ext = getExtension(input.filename);
   const isPdf = ext === '.pdf' || input.mimeType === 'application/pdf';
+  const isXlsx =
+    ext === '.xlsx' ||
+    input.mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const isOfx =
+    ext === '.ofx' ||
+    input.mimeType === 'application/x-ofx' ||
+    input.mimeType === 'application/ofx';
 
   let detectedKind: DetectedFileKind = 'text';
   let rawText = '';
@@ -660,6 +670,34 @@ export async function parseSingleFile(input: IncomingFileInput): Promise<ParsedS
     const pdfRes = await extractPdfText(input.filename, input.buffer);
     rawText = pdfRes.text;
     warnings.push(...pdfRes.warnings);
+  } else if (isXlsx) {
+    detectedKind = 'b3-xlsx';
+    try {
+      rawText = parseXlsxFinancialBuffer(input.buffer, input.filename);
+      if (!rawText.trim()) {
+        warnings.push(
+          `A planilha "${input.filename}" está vazia ou não possui células com dados legíveis.`,
+        );
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'erro desconhecido';
+      warnings.push(detail);
+      rawText = '';
+    }
+  } else if (isOfx) {
+    detectedKind = 'bank-ofx';
+    try {
+      rawText = parseOfxBuffer(input.buffer, input.filename);
+      if (!rawText.trim()) {
+        warnings.push(
+          `O extrato OFX "${input.filename}" está vazio ou não contém transações bancárias reconhecíveis.`,
+        );
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'erro desconhecido';
+      warnings.push(`Não foi possível ler o extrato OFX "${input.filename}" (${detail}).`);
+      rawText = '';
+    }
   } else {
     const decoded = new TextDecoder('utf-8', { fatal: false }).decode(input.buffer);
     const cleaned = cleanTextInvisibleChars(decoded);
